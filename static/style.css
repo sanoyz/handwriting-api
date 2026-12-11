@@ -1,0 +1,8 @@
+body { font-family: system-ui, sans-serif; margin: 0; background: #f5f6f8; }
+main { display: flex; gap: 24px; padding: 24px; flex-wrap: wrap; }
+.draw, .results { background: #fff; padding: 16px; border-radius: 8px; box-shadow: 0 2px 6px rgba(0,0,0,.08); }
+canvas { border: 2px solid #888; border-radius: 4px; touch-action: none; }
+.controls { display: flex; gap: 8px; margin-top: 12px; }
+button { padding: 8px 14px; border: 0; border-radius: 6px; background: #0078d7; color: #fff; cursor: pointer; }
+.word { font-size: 32px; font-weight: bold; color: #0078d7; min-height: 44px; }
+pre { background: #f0f2f5; padding: 8px; border-radius: 6px; font-size: 13px; }
