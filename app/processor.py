@@ -88,26 +88,17 @@ class OptimizedInferenceDataProcessor:
         if gray_img.shape != (self.config.IMG_SIZE, self.config.IMG_SIZE):
             gray_img = cv2.resize(gray_img, (self.config.IMG_SIZE, self.config.IMG_SIZE))
 
-        # HOG
-        hog_feat = hog(gray_img, orientations=9, pixels_per_cell=(8,8), 
-                       cells_per_block=(2,2), block_norm='L2-Hys').astype(np.float32)
-
-        # Zoning
+        hog_feat = hog(gray_img, orientations=9, pixels_per_cell=(8,8), cells_per_block=(2,2), block_norm='L2-Hys').astype(np.float32)
+        
         zone_size = 8
         zone_h, zone_w = self.config.IMG_SIZE // zone_size, self.config.IMG_SIZE // zone_size
-        zones = [gray_img[i*zone_h:(i+1)*zone_h, j*zone_w:(j+1)*zone_w].mean() / 255.0 
-                 for i in range(zone_size) for j in range(zone_size)]
+        zones = [gray_img[i*zone_h:(i+1)*zone_h, j*zone_w:(j+1)*zone_w].mean() / 255.0 for i in range(zone_size) for j in range(zone_size)]
         zoning_feat = np.array(zones, dtype=np.float32)
 
-        # Moments
         moments = cv2.moments(gray_img)
-        moment_feat = np.array([moments['m00'], moments['m10'], moments['m01'],
-                                moments['mu20'], moments['mu11'], moments['mu02']], dtype=np.float32)
+        moment_feat = np.array([moments['m00'], moments['m10'], moments['m01'], moments['mu20'], moments['mu11'], moments['mu02']], dtype=np.float32)
 
-        return {
-            'hog': hog_feat, 'zoning': zoning_feat, 'moments': moment_feat,
-            'image': img.astype(np.float32) / 255.0
-        }
+        return {'hog': hog_feat, 'zoning': zoning_feat, 'moments': moment_feat, 'image': img.astype(np.float32) / 255.0}
 
     def process_sample(self, sample_data):
         try:
@@ -123,7 +114,6 @@ class OptimizedInferenceDataProcessor:
 
             if not stroke_features: return None
 
-            # Aggregate features
             agg_feat = np.array([
                 sum([sf['dt'].sum() * 1000 for sf in stroke_features]),
                 sum([sf['stroke_length'][0] for sf in stroke_features]),
@@ -134,7 +124,6 @@ class OptimizedInferenceDataProcessor:
                 0
             ], dtype=np.float32)
 
-            # Temporal features padding
             max_len = self.config.MAX_LEN
             temporal_feat = np.zeros((len(self.config.STROKE_FEATURES), max_len), dtype=np.float32)
             for i, feat_name in enumerate(self.config.STROKE_FEATURES):

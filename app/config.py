@@ -26,7 +26,7 @@ class OptimizedInferenceConfig:
     CUSTOM_TRANSFORMER_NUM_LAYERS = 4
     CUSTOM_TRANSFORMER_FF_DIM = 1024
 
-    # Positional Encoding Settings (NEWLY ADDED)
+    # Positional Encoding Settings
     USE_POSITIONAL_ENCODING = True
     PE_TYPE = 'sinusoidal_2d'
     PE_DROPOUT = 0.1

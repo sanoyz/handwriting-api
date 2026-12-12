@@ -27,32 +27,24 @@ async def lifespan(app: FastAPI):
     logger.info("Loading model...")
     config = OptimizedInferenceConfig()
 
-    # 1. Load Vocabulary
-    vocab_path = os.path.join(MODEL_DIR, "vocabulary.pkl")
-    with open(vocab_path, "rb") as f:
+    with open(os.path.join(MODEL_DIR, "vocabulary.pkl"), "rb") as f:
         vocab = pickle.load(f)
     idx_to_char = vocab["idx_to_char"]
 
-    # 2. Load Custom Model (No T5)
-    model_path = os.path.join(MODEL_DIR, "model.pth")
     char_model = OptimizedInferenceMultimodalCharacterRecognizer(
         config, len(vocab["char_to_idx"])
     )
-    
-    # Load weights (strict=False handles minor non-breaking architecture differences)
     char_model.load_state_dict(
-        torch.load(model_path, map_location=config.DEVICE), 
+        torch.load(os.path.join(MODEL_DIR, "model.pth"), map_location=config.DEVICE), 
         strict=False
     )
     char_model.eval()
 
-    # 3. Initialize Processor and Recognition System
     processor = OptimizedInferenceDataProcessor(config)
     state["recognition"] = SimplifiedRecognitionSystem(
         char_model, processor, idx_to_char, config
     )
 
-    # 4. Warmup with all 6 features (prevents slow first request)
     logger.info("Running warmup...")
     dummy = {
         "temporal": torch.zeros(1, len(config.STROKE_FEATURES), config.MAX_LEN),
@@ -70,11 +62,8 @@ async def lifespan(app: FastAPI):
     state.clear()
 
 app = FastAPI(lifespan=lifespan)
-app.add_middleware(
-    CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"]
-)
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
-# --- Pydantic Schemas ---
 class Point(BaseModel):
     x: float
     y: float
@@ -94,7 +83,6 @@ class RecognitionResponse(BaseModel):
     characters: List[CharacterResult]
     metrics: Dict[str, Any]
 
-# --- Endpoints ---
 @app.get("/health")
 def health():
     return {"status": "ok", "ready": "recognition" in state}
@@ -104,7 +92,6 @@ def recognize(payload: StrokeRequest):
     if "recognition" not in state:
         raise HTTPException(503, "Model not loaded")
     
-    # Convert Pydantic objects to standard dictionaries
     strokes = [
         [{"x": p.x, "y": p.y, "timestamp": p.timestamp} for p in s]
         for s in payload.strokes if s
@@ -120,7 +107,6 @@ def recognize(payload: StrokeRequest):
         
     return {"word": word, "characters": chars, "metrics": metrics}
 
-# --- Serve Frontend ---
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "..", "static")
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
