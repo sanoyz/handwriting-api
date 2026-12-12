@@ -1,48 +1,123 @@
 import torch
 import torch.nn as nn
-from transformers import T5EncoderModel
 from torchvision import transforms
 
+# ===== Custom Transformer Modules =====
+class LearnedPositionalEncoding(nn.Module):
+    def __init__(self, d_model, max_len=150, dropout=0.1):
+        super().__init__()
+        self.dropout = nn.Dropout(p=dropout)
+        self.pe = nn.Parameter(torch.zeros(1, max_len, d_model))
+        nn.init.normal_(self.pe, mean=0.0, std=0.02)
+
+    def forward(self, x):
+        if x.dim() == 3:
+            seq_len = x.size(0)
+            pe = self.pe[:, :seq_len, :].transpose(0, 1)
+            x = x + pe
+        return self.dropout(x)
+
+class CustomTransformerEncoderLayer(nn.Module):
+    def __init__(self, d_model, nhead, dim_feedforward=1024, dropout=0.1):
+        super().__init__()
+        self.self_attn = nn.MultiheadAttention(d_model, nhead, dropout=dropout, batch_first=True)
+        self.norm1 = nn.LayerNorm(d_model)
+        self.dropout1 = nn.Dropout(dropout)
+        
+        self.linear1 = nn.Linear(d_model, dim_feedforward)
+        self.dropout = nn.Dropout(dropout)
+        self.linear2 = nn.Linear(dim_feedforward, d_model)
+        self.norm2 = nn.LayerNorm(d_model)
+        self.dropout2 = nn.Dropout(dropout)
+        self.activation = nn.ReLU()
+
+    def forward(self, src):
+        src2, _ = self.self_attn(src, src, src)
+        src = src + self.dropout1(src2)
+        src = self.norm1(src)
+        
+        src2 = self.linear2(self.dropout(self.activation(self.linear1(src))))
+        src = src + self.dropout2(src2)
+        src = self.norm2(src)
+        return src
+
+class CustomTransformerEncoder(nn.Module):
+    def __init__(self, d_model, nhead, num_layers, dim_feedforward=1024, dropout=0.1):
+        super().__init__()
+        self.layers = nn.ModuleList([
+            CustomTransformerEncoderLayer(d_model, nhead, dim_feedforward, dropout)
+            for _ in range(num_layers)
+        ])
+        self.norm = nn.LayerNorm(d_model)
+        
+    def forward(self, src):
+        output = src
+        for layer in self.layers:
+            output = layer(output)
+        output = self.norm(output)
+        return output
+
+class CustomTemporalTransformer(nn.Module):
+    def __init__(self, config):
+        super().__init__()
+        self.config = config
+        
+        self.input_proj = nn.Sequential(
+            nn.Linear(len(config.STROKE_FEATURES), config.CUSTOM_TRANSFORMER_D_MODEL // 2),
+            nn.ReLU(),
+            nn.Dropout(config.DROPOUT),
+            nn.LayerNorm(config.CUSTOM_TRANSFORMER_D_MODEL // 2),
+            nn.Linear(config.CUSTOM_TRANSFORMER_D_MODEL // 2, config.CUSTOM_TRANSFORMER_D_MODEL),
+            nn.ReLU(),
+            nn.Dropout(config.DROPOUT),
+            nn.LayerNorm(config.CUSTOM_TRANSFORMER_D_MODEL)
+        )
+        
+        self.positional_encoding = LearnedPositionalEncoding(
+            d_model=config.CUSTOM_TRANSFORMER_D_MODEL,
+            max_len=config.MAX_LEN,
+            dropout=0.1
+        )
+        
+        self.transformer = CustomTransformerEncoder(
+            d_model=config.CUSTOM_TRANSFORMER_D_MODEL,
+            nhead=config.CUSTOM_TRANSFORMER_NUM_HEADS,
+            num_layers=config.CUSTOM_TRANSFORMER_NUM_LAYERS,
+            dim_feedforward=config.CUSTOM_TRANSFORMER_FF_DIM,
+            dropout=config.DROPOUT
+        )
+        
+        self.output_proj = nn.Sequential(
+            nn.Linear(config.CUSTOM_TRANSFORMER_D_MODEL, config.D_MODEL),
+            nn.ReLU(),
+            nn.Dropout(config.DROPOUT),
+            nn.LayerNorm(config.D_MODEL)
+        )
+        
+    def forward(self, temporal_features):
+        x = self.input_proj(temporal_features)
+        x = self.positional_encoding(x)
+        x = x.transpose(0, 1) 
+        x = self.transformer(x)
+        x = x.mean(dim=1) 
+        x = self.output_proj(x)
+        return x
+
+# ===== Main Model =====
 class OptimizedInferenceMultimodalCharacterRecognizer(nn.Module):
     def __init__(self, config, vocab_size):
         super().__init__()
         self.config = config
         self.device = config.DEVICE
 
-        print("✅ Initializing OPTIMIZED inference model (matching trained model)")
-        print("   - Removed: zoning, moments, aggregate features")
-        print("   - Retained: temporal, HOG, spatial features")
-
-        # Enhanced normalization matching training
         self.normalize = transforms.Compose([
             transforms.Normalize(mean=[0.5, 0.5, 0.5], std=[0.5, 0.5, 0.5])
         ])
 
-        # Temporal Encoder (EXACT MATCH)
-        self.temporal_proj = nn.Sequential(
-            nn.Linear(len(config.STROKE_FEATURES), 256),
-            nn.ReLU(),
-            nn.Dropout(config.DROPOUT),
-            nn.LayerNorm(256),
-            nn.Linear(256, 512),
-            nn.ReLU(),
-            nn.Dropout(config.DROPOUT),
-            nn.LayerNorm(512)
-        )
+        # Replace T5 with Custom Transformer
+        self.custom_temporal_transformer = CustomTemporalTransformer(config).to(self.device)
 
-        # T5 encoder (frozen) - EXACT MATCH
-        self.t5_encoder = T5EncoderModel.from_pretrained("t5-small")
-        for param in self.t5_encoder.parameters():
-            param.requires_grad = False
-
-        self.t5_output_proj = nn.Sequential(
-            nn.Linear(512, config.D_MODEL),
-            nn.ReLU(),
-            nn.Dropout(config.DROPOUT),
-            nn.LayerNorm(config.D_MODEL)
-        )
-
-        # Spatial encoder (CNN) - EXACT MATCH
+        # Spatial encoder (CNN)
         self.spatial_encoder = nn.Sequential(
             nn.Conv2d(3, 64, kernel_size=3, stride=1, padding=1),
             nn.ReLU(),
@@ -56,9 +131,9 @@ class OptimizedInferenceMultimodalCharacterRecognizer(nn.Module):
             nn.AdaptiveAvgPool2d(1),
             nn.Flatten(),
             nn.Linear(256, config.D_MODEL)
-        )
+        ).to(self.device)
 
-        # OPTIMIZED Feature Processors - ONLY HOG (critical feature)
+        # Feature Processors
         self.feature_processors = nn.ModuleDict({
             'hog': nn.Sequential(
                 nn.Linear(config.EXPECTED_HOG_SIZE, 512),
@@ -66,19 +141,37 @@ class OptimizedInferenceMultimodalCharacterRecognizer(nn.Module):
                 nn.Dropout(config.DROPOUT),
                 nn.LayerNorm(512),
                 nn.Linear(512, config.D_MODEL)
+            ),
+            'zoning': nn.Sequential(
+                nn.Linear(64, 128),
+                nn.ReLU(),
+                nn.Dropout(config.DROPOUT),
+                nn.LayerNorm(128),
+                nn.Linear(128, config.D_MODEL)
+            ),
+            'moments': nn.Sequential(
+                nn.Linear(6, config.D_MODEL),
+                nn.ReLU(),
+                nn.Dropout(config.DROPOUT),
+                nn.LayerNorm(config.D_MODEL)
+            ),
+            'aggregate': nn.Sequential(
+                nn.Linear(len(config.AGGREGATE_FEATURES), 128),
+                nn.ReLU(),
+                nn.Dropout(config.DROPOUT),
+                nn.LayerNorm(128),
+                nn.Linear(128, config.D_MODEL)
             )
-        })
+        }).to(self.device)
 
-        # CROSS-ATTENTION FUSION LAYER (OPTIMIZED - only 2 features)
         self.cross_attention = nn.MultiheadAttention(
             embed_dim=config.D_MODEL,
             num_heads=config.NUM_HEADS,
             dropout=config.DROPOUT,
             batch_first=True
-        )
-        self.cross_attn_ln = nn.LayerNorm(config.D_MODEL)
+        ).to(self.device)
+        self.cross_attn_ln = nn.LayerNorm(config.D_MODEL).to(self.device)
 
-        # Classifier - EXACT MATCH
         self.classifier = nn.Sequential(
             nn.LayerNorm(config.D_MODEL),
             nn.Dropout(config.DROPOUT),
@@ -87,54 +180,33 @@ class OptimizedInferenceMultimodalCharacterRecognizer(nn.Module):
             nn.Dropout(config.DROPOUT),
             nn.LayerNorm(512),
             nn.Linear(512, vocab_size)
-        )
+        ).to(self.device)
 
     def forward(self, batch):
-        # Enhanced normalization matching training
         images = self.normalize(batch['image'].to(self.device))
+        temporal = batch['temporal'].to(self.device).permute(2, 0, 1) 
 
-        # Temporal processing - EXACT MATCH
-        temporal = batch['temporal'].to(self.device)
-        temporal = temporal.permute(2, 0, 1)  # [seq_len, batch, features]
+        temporal_embed = self.custom_temporal_transformer(temporal)
+        spatial_embed = self.spatial_encoder(images)
 
-        # Project to T5 input dimension
-        temporal = self.temporal_proj(temporal)
-
-        # Pass through T5 encoder
-        t5_outputs = self.t5_encoder(inputs_embeds=temporal)
-        temporal_embed = t5_outputs.last_hidden_state.mean(dim=0)  # [batch, 512]
-        temporal_embed = self.t5_output_proj(temporal_embed)  # [batch, D_MODEL]
-
-        # Spatial processing
-        spatial_embed = self.spatial_encoder(images)  # [batch, D_MODEL]
-
-        # Process HOG features ONLY (critical feature)
         hog_input = batch['spatial_hog'].to(self.device)
-        hog_input = (hog_input - hog_input.mean()) / (hog_input.std() + 1e-6)
-        hog_embed = self.feature_processors['hog'](hog_input)
+        hog_embed = self.feature_processors['hog']((hog_input - hog_input.mean()) / (hog_input.std() + 1e-6))
 
-        # --- OPTIMIZED CROSS-ATTENTION FUSION BLOCK ---
-        # Query: Image features
-        query = spatial_embed.unsqueeze(1)  # [batch_size, 1, D_MODEL]
+        zoning_input = batch['spatial_zoning'].to(self.device)
+        zoning_embed = self.feature_processors['zoning']((zoning_input - zoning_input.mean()) / (zoning_input.std() + 1e-6))
 
-        # Context: Only 2 features now (reduced from 5)
+        moments_input = batch['spatial_moments'].to(self.device)
+        moments_embed = self.feature_processors['moments']((moments_input - moments_input.mean()) / (moments_input.std() + 1e-6))
+
+        aggregate_input = batch['aggregate'].to(self.device)
+        aggregate_embed = self.feature_processors['aggregate']((aggregate_input - aggregate_input.mean()) / (aggregate_input.std() + 1e-6))
+
+        query = spatial_embed.unsqueeze(1)
         context = torch.stack([
-            temporal_embed,
-            hog_embed
-        ], dim=1)  # [batch_size, 2, D_MODEL]
+            temporal_embed, hog_embed, zoning_embed, moments_embed, aggregate_embed
+        ], dim=1)
 
-        # Apply Cross-Attention
-        fused, attention_weights = self.cross_attention(
-            query=query,       # Image [batch_size, 1, D_MODEL]
-            key=context,       # Other features [batch_size, 2, D_MODEL]
-            value=context      # Other features [batch_size, 2, D_MODEL]
-        )
+        fused, _ = self.cross_attention(query=query, key=context, value=context)
+        fused = self.cross_attn_ln(fused + query).squeeze(1)
 
-        # Residual connection and layer norm
-        fused = self.cross_attn_ln(fused + query)
-        fused = fused.squeeze(1)  # [batch_size, D_MODEL]
-
-        # Classification
-        logits = self.classifier(fused)  # [batch, VOCAB_SIZE]
-
-        return logits
+        return self.classifier(fused)
