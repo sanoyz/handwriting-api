@@ -26,6 +26,13 @@ class OptimizedInferenceConfig:
     CUSTOM_TRANSFORMER_NUM_LAYERS = 4
     CUSTOM_TRANSFORMER_FF_DIM = 1024
 
+    # Positional Encoding Settings (NEWLY ADDED)
+    USE_POSITIONAL_ENCODING = True
+    PE_TYPE = 'sinusoidal_2d'
+    PE_DROPOUT = 0.1
+    MAX_RELATIVE_DISTANCE = 50
+
+    # Image Parameters
     IMG_SIZE = 112
     HOG_ORIENTATIONS = 9
     HOG_PIXELS_PER_CELL = (8, 8)
