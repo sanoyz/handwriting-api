@@ -13,16 +13,21 @@ class CharacterStrokeSeparator:
 
         stroke_info = []
         for stroke in all_strokes:
-            if not stroke: continue
+            if not stroke:
+                continue
             xs = [p['x'] for p in stroke]
             ys = [p['y'] for p in stroke]
             timestamps = [p['timestamp'] for p in stroke]
+            start_t = timestamps[0]
+            end_t = timestamps[-1]
+            cx = (min(xs) + max(xs)) / 2
+            cy = (min(ys) + max(ys)) / 2
             stroke_info.append({
                 "min_x": min(xs), "max_x": max(xs),
                 "min_y": min(ys), "max_y": max(ys),
-                "center": ((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2),
-                "start_time": timestamps[0],
-                "end_time": timestamps[-1],
+                "center": (cx, cy),
+                "start_time": start_t,
+                "end_time": end_t,
                 "stroke_data": stroke
             })
 
@@ -33,13 +38,13 @@ class CharacterStrokeSeparator:
         avg_width = sum(widths) / len(widths) if widths else 0.1
         median_dur = statistics.median(durations) if durations else 1000
 
-        # Increased thresholds to prevent splitting single letters like 'H'
-        spatial_thr = avg_width * 2.5 
-        temporal_thr = median_dur * 3.5 
+        spatial_thr = avg_width * 1.3
+        temporal_thr = median_dur * 2.2
 
         groups = []
         if stroke_info:
             current_group = [stroke_info[0]]
+
             for i in range(1, len(stroke_info)):
                 prev = stroke_info[i - 1]
                 curr = stroke_info[i]
@@ -47,6 +52,7 @@ class CharacterStrokeSeparator:
                 dist_x = abs(curr["center"][0] - prev["center"][0])
                 dist_y = abs(curr["center"][1] - prev["center"][1])
                 space_gap = math.sqrt(dist_x**2 + (0.5 * dist_y)**2)
+
                 time_gap = curr["start_time"] - prev["end_time"]
 
                 norm_space = space_gap / spatial_thr if spatial_thr > 0 else 1
@@ -59,6 +65,7 @@ class CharacterStrokeSeparator:
                     current_group = [curr]
                 else:
                     current_group.append(curr)
+
             groups.append(current_group)
         
         return len(groups), groups
