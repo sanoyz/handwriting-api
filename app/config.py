@@ -8,14 +8,23 @@ class OptimizedInferenceConfig:
         'curvature', 'pressure', 'stroke_length',
         'start_end_dx', 'start_end_dy'
     ]
-    AGGREGATE_FEATURES = []
+    AGGREGATE_FEATURES = [
+        'total_duration_ms', 'total_distance', 'average_velocity',
+        'bounding_box_width', 'bounding_box_height', 'num_strokes',
+        'diacritic_temporal_delta_ms'
+    ]
 
     D_MODEL = 384
     MAX_LEN = 150
     NUM_HEADS = 6
-    NUM_ENCODER_LAYERS = 6
     DROPOUT = 0.4
     VOCAB_SIZE = 235
+
+    # Custom Transformer Settings
+    CUSTOM_TRANSFORMER_D_MODEL = 512
+    CUSTOM_TRANSFORMER_NUM_HEADS = 8
+    CUSTOM_TRANSFORMER_NUM_LAYERS = 4
+    CUSTOM_TRANSFORMER_FF_DIM = 1024
 
     IMG_SIZE = 112
     HOG_ORIENTATIONS = 9
